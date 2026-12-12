@@ -114,9 +114,16 @@ What you get, without configuring any of it:
 The image is
 `cr.gitlab.uzh.ch/zi-cloud-projekt/base-container-images/python-dev:3.11`, built
 from [base-container-images](https://gitlab.uzh.ch/zi-cloud-projekt/base-container-images).
-That project is public, so the pull needs no account, no VPN and no token that
-expires — deliberately, because a dev container that cannot be started cold is
-not much of a golden path. Its `doc/agentic-dev-containers.md` explains what the
+That project is no longer public, so log in once before the first pull, with a
+gitlab.uzh.ch personal access token that has the `read_registry` scope:
+
+```sh
+podman login cr.gitlab.uzh.ch   # or: docker login cr.gitlab.uzh.ch
+```
+
+The same login is needed to build the `Dockerfile` locally, whose base images
+come from the same project. CI pulls with a deploy token instead (see
+`.github/workflows/ci.yml`), and GitLab pipelines with their job token. Its `doc/agentic-dev-containers.md` explains what the
 container does and — just as important — does not enforce.
 
 It is built for amd64, so on an Apple Silicon Mac it runs under emulation. That

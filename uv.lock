@@ -44,6 +44,11 @@ dependencies = [
     { name = "psycopg-pool" },
 ]
 
+[package.optional-dependencies]
+verify = [
+    { name = "pyjwt", extra = ["crypto"] },
+]
+
 [[package]]
 name = "azure-core"
 version = "1.41.0"
@@ -1052,7 +1057,7 @@ name = "uzh-app"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "appkit" },
+    { name = "appkit", extra = ["verify"] },
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "python-multipart" },
@@ -1068,7 +1073,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appkit", git = "https://github.com/uzh-zi/appkit.git?branch=main" },
+    { name = "appkit", extras = ["verify"], git = "https://github.com/uzh-zi/appkit.git?branch=main" },
     { name = "fastapi", specifier = ">=0.110" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27" },
     { name = "jinja2", specifier = ">=3.1" },

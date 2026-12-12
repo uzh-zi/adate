@@ -31,6 +31,7 @@ Read [AGENTS.md](AGENTS.md) first — it's the rulebook the assistant must follo
 app/
   main.py            # FastAPI app — thin routes
   logic.py           # business logic (imports appkit only)
+  prefix.py          # serving under a path prefix (X-Forwarded-Prefix)
   templates/
     base.html        # page shell: <html lang>, skip link, <main>, nav
     _macros.html     # accessible macro library
@@ -48,6 +49,7 @@ Dockerfile           # multi-stage, non-root, managed-identity runtime
 AGENTS.md            # house rules for the AI assistant
 .pa11yci.json        # accessibility config (WCAG2AA)
 .github/workflows/   # ruff + pytest + pa11y
+.gitlab-ci.yml       # the same checks, for merge requests in the App Studio
 ```
 
 ## Getting started
@@ -112,9 +114,16 @@ What you get, without configuring any of it:
 The image is
 `cr.gitlab.uzh.ch/zi-cloud-projekt/base-container-images/python-dev:3.11`, built
 from [base-container-images](https://gitlab.uzh.ch/zi-cloud-projekt/base-container-images).
-That project is public, so the pull needs no account, no VPN and no token that
-expires — deliberately, because a dev container that cannot be started cold is
-not much of a golden path. Its `doc/agentic-dev-containers.md` explains what the
+That project is no longer public, so log in once before the first pull, with a
+gitlab.uzh.ch personal access token that has the `read_registry` scope:
+
+```sh
+podman login cr.gitlab.uzh.ch   # or: docker login cr.gitlab.uzh.ch
+```
+
+The same login is needed to build the `Dockerfile` locally, whose base images
+come from the same project. CI pulls with a deploy token instead (see
+`.github/workflows/ci.yml`), and GitLab pipelines with their job token. Its `doc/agentic-dev-containers.md` explains what the
 container does and — just as important — does not enforce.
 
 It is built for amd64, so on an Apple Silicon Mac it runs under emulation. That
@@ -208,9 +217,40 @@ guessing them, because a wrong guess fails silently:
 | Variable | Local | Container Apps | What a wrong value does |
 | --- | --- | --- | --- |
 | `APPKIT_BACKEND` | `fake` | `azure` | On `fake`, mail is discarded and database writes vanish on restart, while every call still looks like it worked. |
-| `APPKIT_AUTH` | `dev` | `easyauth` | On `dev`, every caller is signed in as the dev user. appkit refuses this one outright on Container Apps. |
+| `APPKIT_AUTH` | `dev` | `verify` | On `dev`, every caller is signed in as the dev user. appkit refuses this one outright on Container Apps. On `easyauth`, anyone who reaches the container around Easy Auth picks their own identity. |
 
-The `Dockerfile` sets both.
+The `Dockerfile` sets both. Local dev and the tests keep `dev`.
+
+### Serving under a path prefix
+
+An app can be served below a path rather than at the root of a host — in the
+App Studio, at `https://apps-test.azr.uzh.ch/apps/<slug>/`. The proxy in front
+strips the prefix and passes it on in `X-Forwarded-Prefix`; `app/prefix.py`
+turns that into the ASGI `root_path`, so `url_for` puts it in front of every
+URL. Without the header, `APPKIT_ROOT_PATH` (e.g. `/apps/raumbuchung-test`) is
+the fallback; with neither, the app serves at `/`.
+
+| Variable / header | Set by | Example |
+| --- | --- | --- |
+| `X-Forwarded-Prefix` | the studio proxy, per request | `/apps/raumbuchung-test`, `/apps/raumbuchung-test--preview` |
+| `APPKIT_ROOT_PATH` | the deployment, if no proxy sends the header | `/apps/raumbuchung-test` |
+
+Three details are deliberate:
+
+- **Only a studio-shaped header is honoured** (`/apps/<slug>` or
+  `/apps/<slug>--preview`, with the studio's slug rule). The header can come
+  from anyone who reaches the app, and the value is echoed into every link on
+  the page, so anything else is ignored.
+- **`url_for` returns a path, not an absolute URL.** Starlette's own `url_for`
+  builds `http://<Host>/…` from the request, and behind the studio proxy the
+  `Host` is the app's internal address, over plain HTTP. The template replaces
+  it in Jinja, and `url_path()` is the same thing for Python (redirects).
+- **Trailing-slash redirects are off** (`redirect_slashes=False`) for the same
+  reason: Starlette builds that `Location` from the internal `Host`. `/health/`
+  is a 404, not a redirect to `/health`.
+
+`tests/test_prefix.py` renders every page under a prefix and fails on any
+`href`, `src`, `action`, `hx-*` or `Location` that leaves it.
 
 ## Deploying
 
@@ -219,13 +259,41 @@ docker build -t uzh-app .
 ```
 
 The image runs as a non-root user, serves on port 8080, exposes `/health`, and
-sets `APPKIT_BACKEND=azure` and `APPKIT_AUTH=easyauth`. Deploy to Azure Container
+sets `APPKIT_BACKEND=azure` and `APPKIT_AUTH=verify`. Deploy to Azure Container
 Apps with a managed identity granted the Graph and Postgres permissions appkit
-needs, and with authentication configured as below.
+needs, and with authentication configured as below. Variables set on the
+Container App override the image's defaults.
 
-### Easy Auth is load-bearing, not decoration
+### `verify`: believe only a signed token
 
-`APPKIT_AUTH=easyauth` tells appkit to believe the `X-MS-CLIENT-PRINCIPAL`
+`APPKIT_AUTH=verify` ignores every identity header a caller could write and
+accepts only a token whose signature checks out. Missing configuration fails
+closed. Which token is checked depends on the deployment:
+
+**In the App Studio**, the studio proxy signs in the visitor and mints a
+short-lived token for this one app, in `X-Studio-Token`. Infra (`infra/apps` in
+uzh-app-platform) sets, per app:
+
+| Variable | Value |
+| --- | --- |
+| `APPKIT_AUTH_ISSUER` | `https://apps-test.azr.uzh.ch/studio-auth` |
+| `APPKIT_AUTH_JWKS_URL` | the studio proxy's `/studio-auth/jwks.json` |
+| `APPKIT_AUTH_AUDIENCE` | `studio:<slug>` |
+| `APPKIT_AUTH_HEADER` | `X-Studio-Token` |
+
+Don't set these in the code or the image; they belong to the deployment. A
+token minted for another app is refused, because its audience is that app's.
+These four variables need an appkit that reads them; `uv.lock` must point at
+one before a studio app can sign anyone in.
+
+**Elsewhere**, with `APPKIT_AUTH_ISSUER` unset, appkit verifies the Entra id
+token Easy Auth forwards. That needs the Easy Auth **token store** enabled and
+`APPKIT_AUTH_TENANT_ID` / `APPKIT_AUTH_CLIENT_ID`. The `appkit[verify]` extra
+(PyJWT) is a dependency of this template either way.
+
+### `easyauth`: Easy Auth is load-bearing, not decoration
+
+A deployment may set `APPKIT_AUTH=easyauth` instead, which tells appkit to believe the `X-MS-CLIENT-PRINCIPAL`
 headers on incoming requests. Easy Auth strips client-supplied copies of those
 headers and injects its own, so **behind it** they are trustworthy. Any request
 path that skips it lets the caller write them by hand — and with them their own
@@ -236,11 +304,8 @@ roles. So when you deploy:
 - Keep ingress external-only. If other apps in the same environment can reach
   this one directly, they bypass the auth proxy along with everything else.
 
-If an app makes a genuinely sensitive decision on `has_role()`, use
-`APPKIT_AUTH=verify` instead. It ignores those headers and cryptographically
-verifies the tenant-signed id token, which a forged header cannot survive. It
-needs the Easy Auth **token store** enabled, the `appkit[verify]` extra, and
-`APPKIT_AUTH_TENANT_ID` / `APPKIT_AUTH_CLIENT_ID`.
+Never use `easyauth` in the App Studio: studio apps are reachable from other
+workloads in the environment without passing Easy Auth.
 
 ## appkit dependency
 

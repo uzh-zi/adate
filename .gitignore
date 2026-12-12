@@ -13,3 +13,6 @@ node_modules/
 
 # OS
 .DS_Store
+
+# CI (uv cache in .gitlab-ci.yml; ruff must not lint it)
+.uv-cache/

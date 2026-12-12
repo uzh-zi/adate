@@ -15,9 +15,11 @@ jobs:
   # every tool -- ruff, pytest -- comes from uv.lock. That is what makes the ruff
   # that fails a pull request the same ruff that passed on someone's laptop.
   #
-  # The image is published from a public GitLab project, so a GitHub-hosted
-  # runner can pull it with no credentials and no network of ours to reach. That
-  # is the whole reason these images are not in the central Azure registry.
+  # The image comes from base-container-images on gitlab.uzh.ch, which may no
+  # longer be public. A GitHub-hosted runner pulls it with a deploy token
+  # (read_registry, on that project only), kept as the secrets
+  # UZH_REGISTRY_USER and UZH_REGISTRY_TOKEN. Pull requests from forks get no
+  # secrets and so cannot start these jobs.
   #
   # --user root because the runner owns the workspace it mounts in; the non-root
   # guarantee that matters is in the runtime and dev images, where a person or an
@@ -26,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: cr.gitlab.uzh.ch/zi-cloud-projekt/base-container-images/python-dev:3.11
+      credentials:
+        username: ${{ secrets.UZH_REGISTRY_USER }}
+        password: ${{ secrets.UZH_REGISTRY_TOKEN }}
       options: --user root
     env:
       APPKIT_BACKEND: fake
@@ -80,6 +85,9 @@ jobs:
     continue-on-error: true
     container:
       image: cr.gitlab.uzh.ch/zi-cloud-projekt/base-container-images/python-dev:3.11
+      credentials:
+        username: ${{ secrets.UZH_REGISTRY_USER }}
+        password: ${{ secrets.UZH_REGISTRY_TOKEN }}
       options: --user root
     env:
       APPKIT_BACKEND: fake

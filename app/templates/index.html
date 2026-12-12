@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import table, field, button %}
+{% from "_macros.html" import table, field, button, alert %}
 
 {% block title %}Requests · UZH{% endblock %}
 
@@ -19,8 +19,8 @@
   <p>Send a status summary of these {{ summary.total }} requests to a colleague.</p>
 
   <form class="summary-form"
-        method="post" action="/mail-summary"
-        hx-post="/mail-summary" hx-target="#summary-region" hx-swap="innerHTML">
+        method="post" action="{{ url_for('mail_summary') }}"
+        hx-post="{{ url_for('mail_summary') }}" hx-target="#summary-region" hx-swap="innerHTML">
     {{ field(
         "recipient", "Recipient email",
         type="email", required=true,
@@ -31,6 +31,12 @@
     {{ button("Send summary", type="submit", variant="primary") }}
   </form>
 
-  {# HTMX drops the result here; the injected alert's role announces it. #}
-  <div id="summary-region"></div>
+  {# HTMX drops the result here; the injected alert's role announces it.
+     Without JavaScript the form post redirects back here with ?sent=N. #}
+  <div id="summary-region">
+    {%- if sent is not none %}
+      {{ alert("A summary of %d requests was emailed." | format(sent),
+               kind="success", title="Summary sent") }}
+    {%- endif %}
+  </div>
 {% endblock %}

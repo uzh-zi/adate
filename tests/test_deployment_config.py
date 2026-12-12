@@ -20,8 +20,18 @@ def test_the_image_selects_the_azure_backend():
 
 
 def test_the_image_declares_an_auth_mode():
-    """Without this, the container raises on the first request it serves."""
-    assert "APPKIT_AUTH=easyauth" in DOCKERFILE
+    """Without this, the container raises on the first request it serves.
+
+    verify is the default because it trusts no header a caller could write:
+    in the App Studio, apps are reachable from other workloads in the
+    environment, not only through the proxy.
+    """
+    assert "APPKIT_AUTH=verify" in DOCKERFILE
+
+
+def test_the_image_can_verify_tokens():
+    """APPKIT_AUTH=verify needs PyJWT, which comes with appkit's verify extra."""
+    import jwt  # noqa: F401
 
 
 def test_a_deployment_missing_its_auth_mode_refuses_to_serve(client, monkeypatch):
@@ -52,3 +62,15 @@ def test_the_summary_form_is_prefilled_with_the_signed_in_address(signed_in_clie
     body = signed_in_client(email="ben.marti@uzh.ch").get("/").text
 
     assert 'value="ben.marti@uzh.ch"' in body
+
+
+def test_under_verify_forged_easy_auth_headers_sign_nobody_in(signed_in_client, monkeypatch):
+    """The image default ignores identity headers a caller could write by hand."""
+    monkeypatch.setenv("CONTAINER_APP_NAME", "adate")
+    monkeypatch.setenv("APPKIT_AUTH", "verify")
+
+    resp = signed_in_client(name="Mallory Forged").get("/")
+
+    assert resp.status_code == 200
+    assert "Signed in as " not in resp.text
+    assert "Mallory Forged" not in resp.text

@@ -30,13 +30,28 @@ def test_health(client):
 
 
 def test_mail_summary_sends_and_confirms(client):
-    resp = client.post("/mail-summary", data={"recipient": "boss@uzh.ch"})
+    resp = client.post(
+        "/mail-summary", data={"recipient": "boss@uzh.ch"}, headers={"HX-Request": "true"}
+    )
     assert resp.status_code == 200
     assert "Summary sent" in resp.text
     sent = appkit.mail.outbox()
     assert len(sent) == 1
     assert sent[0]["to"] == ["boss@uzh.ch"]
     assert "Requests summary" in sent[0]["subject"]
+
+
+def test_mail_summary_without_javascript_redirects_back_to_the_page(client):
+    resp = client.post(
+        "/mail-summary", data={"recipient": "boss@uzh.ch"}, follow_redirects=False
+    )
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/?sent=4"
+    assert len(appkit.mail.outbox()) == 1
+
+    page = client.get(resp.headers["location"])
+    assert "Summary sent" in page.text
+    assert "A summary of 4 requests was emailed." in page.text
 
 
 def test_mail_summary_rejects_bad_address(client):

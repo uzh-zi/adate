@@ -37,16 +37,19 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY app ./app
 
-# APPKIT_AUTH=easyauth declares "a trusted proxy terminates the login in front
-# of me, so the X-MS-CLIENT-PRINCIPAL headers can be believed". That is only
-# true if the Container App has authentication enabled AND set to *reject*
-# unauthenticated requests — otherwise a caller reaching the container by
-# another route can set those headers by hand and pick their own roles.
-# See the auth section of README.md before changing this.
+# APPKIT_AUTH=verify believes only a signed token, never a header a caller could
+# write by hand. Which token, and whose signature, comes from the deployment:
+# in the App Studio, infra sets APPKIT_AUTH_ISSUER, _JWKS_URL, _AUDIENCE and
+# _HEADER to the studio proxy's minted per-app token; without them appkit
+# verifies Easy Auth's Entra id token (APPKIT_AUTH_TENANT_ID / _CLIENT_ID).
+# Missing configuration fails closed. A deployment may still set
+# APPKIT_AUTH=easyauth on the Container App, which overrides this default, if
+# Easy Auth there rejects unauthenticated requests. See the auth section of
+# README.md before changing this.
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     APPKIT_BACKEND=azure \
-    APPKIT_AUTH=easyauth
+    APPKIT_AUTH=verify
 
 EXPOSE 8080
 

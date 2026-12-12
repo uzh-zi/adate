@@ -12,7 +12,11 @@
     columns / nav items / select options  ->  {"key"|"href"|"value": ..., "label": ...}
     rows                                  ->  list of dicts keyed by column key
   Extra keyword args passed to `field`, `select` and `button` are emitted as
-  attributes (underscores become dashes), so `hx_post="/x"` -> `hx-post="/x"`.
+  attributes (underscores become dashes), so `hx_post=url_for("x")` -> `hx-post="/x"`.
+
+  URLs: pass every href / hx_* value through `url_for(...)`, never a literal
+  "/path". The app may run under a path prefix (/apps/<slug>/ in the App
+  Studio), and only url_for knows it. tests/test_prefix.py fails on a literal.
 #}
 
 {#-- text-like input with a real <label>, help text, and accessible errors --#}

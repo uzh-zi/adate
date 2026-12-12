@@ -1,0 +1,66 @@
+# Merge-request checks for an app built from this template: lint, tests, the
+# prefix test and the accessibility check. Nothing else.
+#
+# This pipeline deliberately builds no image, deploys nothing, logs in to no
+# registry and requests no id_tokens. In the App Studio, building and deploying
+# is the deployer's job (studio-platform/deployer), which a change to this file
+# cannot reach. Do not add any of those here.
+#
+# The jobs run in the same image a developer works in (see README.md), so the
+# ruff and pytest that fail a merge request are the ones that passed locally:
+# every tool comes from uv.lock.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+default:
+  image: cr.gitlab.uzh.ch/zi-cloud-projekt/base-container-images/python-dev:3.11
+  before_script:
+    # --locked fails on drift between pyproject.toml and uv.lock instead of
+    # quietly resolving something else.
+    - uv sync --locked --extra dev
+
+variables:
+  # The fake backend and the local dev user: no Azure, no network, no login.
+  APPKIT_BACKEND: fake
+  APPKIT_AUTH: dev
+  UV_CACHE_DIR: .uv-cache
+
+cache:
+  key:
+    files: [uv.lock]
+  paths: [.uv-cache]
+
+stages: [check]
+
+lint:
+  stage: check
+  script:
+    - uv run ruff check .
+
+test:
+  stage: check
+  script:
+    - uv run pytest
+
+# Also part of `test`; a job of its own so a merge request shows at a glance
+# whether the app still builds every URL under its /apps/<slug>/ prefix.
+prefix:
+  stage: check
+  script:
+    - uv run pytest tests/test_prefix.py
+
+# pa11y against the running example app, WCAG 2.1 AA. Chromium and the
+# PUPPETEER_* variables come from the image.
+accessibility:
+  stage: check
+  script:
+    - setsid uv run uvicorn app.main:app --host 127.0.0.1 --port 8080 > uvicorn.log 2>&1 < /dev/null &
+    - for i in $(seq 1 30); do curl -sf http://localhost:8080/health && break; sleep 1; done
+    - npx -y pa11y-ci --config .pa11yci.json
+  after_script:
+    - pkill -f "uvicorn app.main" || true
+  artifacts:
+    when: on_failure
+    paths: [uvicorn.log]

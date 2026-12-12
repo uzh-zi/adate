@@ -7,6 +7,10 @@ easy for the next person to maintain.
 
 Follow these rules. They are not suggestions.
 
+This file carries rules, commands and conventions. The reasons behind them live
+in README.md; a rule that needs more than a couple of sentences of explanation
+gets a one-liner here and its story there.
+
 ---
 
 ## The three rules that matter most
@@ -79,6 +83,31 @@ Don't write raw `<form>` inputs, `<table>` cells, or alert `<div>`s by hand.
 Need something the macros don't cover? Add a macro (keep it accessible), don't
 inline the HTML.
 
+### Build every URL with `url_for`
+
+The app may run under a path prefix (`/apps/<slug>/` in the App Studio), so a
+URL typed as `"/something"` sends the browser out of the app. Every `href`,
+`src`, form `action`, `hx-get`/`hx-post`/… and redirect goes through `url_for`:
+
+```jinja
+<form action="{{ url_for('mail_summary') }}" hx-post="{{ url_for('mail_summary') }}">
+<link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
+{{ nav(nav_items) }}   {# nav_items carry route names; context() resolves them #}
+```
+
+```python
+# app/main.py: a redirect after a POST
+return RedirectResponse(url_path(request, "index"), status_code=303)
+```
+
+`url_for` in templates and `url_path` in Python return a path such as
+`/apps/<slug>/`, never `http://host/...`. Don't use `request.url_for` directly
+(it returns an absolute URL with the internal host), and don't read
+`X-Forwarded-Prefix` yourself. `tests/test_prefix.py` renders every page under a
+prefix and fails on any URL that leaves it. It requests every plain `GET`
+route by itself; a route with path parameters or another method fails the
+test until you add an example request for it to `EXAMPLES` there.
+
 ---
 
 ## How the pieces fit
@@ -87,6 +116,7 @@ inline the HTML.
 app/
   main.py         # routes — thin: input -> logic -> template
   logic.py        # all business logic; only imports appkit
+  prefix.py       # path-prefix support (X-Forwarded-Prefix); url_path()
   templates/
     base.html     # page shell: <html lang>, skip link, <main>, nav
     _macros.html  # the ONLY sanctioned form/table/alert/nav markup
@@ -121,10 +151,11 @@ logged in.
 | Variable | Local | Container Apps |
 | --- | --- | --- |
 | `APPKIT_BACKEND` | `fake` | `azure` |
-| `APPKIT_AUTH` | `dev` | `easyauth` (or `verify`) |
+| `APPKIT_AUTH` | `dev` | `verify` (or `easyauth`) |
 
-The `Dockerfile` sets both for production and `tests/conftest.py` sets both for
-tests, so you should not need to think about them. If you hit
+The `Dockerfile` sets both for production (`verify`; in the App Studio, infra
+adds the `APPKIT_AUTH_*` variables it reads) and `tests/conftest.py` sets both
+for tests, so you should not need to think about them. If you hit
 `ConfigError: APPKIT_AUTH is not set`, the deployment is missing configuration —
 do **not** work around it in code.
 
@@ -149,10 +180,10 @@ if request.headers.get("x-ms-client-principal-name"):        # NO
     ...
 ```
 
-If an app does something genuinely sensitive behind a role check, ask for
-`APPKIT_AUTH=verify`: it validates the tenant-signed id token instead of
-trusting a header. That is a deployment change, not a code change — flag it to
-the person you're working with rather than trying to arrange it in `app/`.
+The image defaults to `APPKIT_AUTH=verify`, which believes only a signed token.
+Which token, and whose signature, is deployment configuration, not code: never
+set or change `APPKIT_AUTH*` from `app/` — flag it to the person you're working
+with instead.
 
 ## Stay inside the UZH corporate design
 
@@ -185,13 +216,29 @@ Run these (they are exactly what CI runs):
 
 ```sh
 uv sync --locked --extra dev
-uv run ruff check .        # lint & import order
-uv run pytest              # unit + integration tests, fake backend
+uv run ruff check .                  # lint & import order
+uv run pytest                        # unit + integration tests, fake backend
+uv run pytest tests/test_prefix.py   # the prefix test (also part of the line above)
 ```
 
 CI additionally runs **pa11y** against the live example app to enforce WCAG 2.1
 AA. If you changed templates or the macros, expect that check to be the one that
 catches a missing label or header scope.
+
+## Working in an App Studio session
+
+When you run as a studio session agent on an app's GitLab project:
+
+- Work on the branch you were given. Don't create, switch or rebase onto
+  another branch, and never push to `main`.
+- Before **every** push, run `uv run ruff check .`, `uv run pytest` and
+  `uv run pytest tests/test_prefix.py`. Push only when all three pass.
+- Never edit `.gitlab-ci.yml` or `Dockerfile` without saying so: name the file
+  and the reason to the person you're working with, in the same message as
+  the change. Never add a build, deploy, registry login or `id_tokens` to
+  `.gitlab-ci.yml`; deployment is not this project's job.
+- The app runs under `/apps/<slug>/`: build every URL with `url_for` (see
+  above).
 
 ## When in doubt
 
